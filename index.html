@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scrapbook Studio</title>
+<title>digi scrap</title>
 <meta name="claude:search" content="A digital scrapbook collage editor for making Instagram carousel posts. You upload photos, cut people and objects out of them, drop them into twenty frames including polaroid, postcard, film strip, digital camera, VHS still, phone screenshot and desktop window, and layer on washi tape, torn paper, doodle stickers, handwritten captions and fake phone-UI pieces like search bars and now-playing cards. Everything sits on one long canvas that is sliced into square or 4:5 slides, so artwork bleeds across slide edges and peeks into the next scroll. Similar to a collage maker, mood board tool or photo dump layout app.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -296,7 +296,7 @@ input[type=text]:focus,textarea:focus{border-color:#4a4760}
 <div id="app">
 
   <header id="topbar">
-    <div class="brand"><span class="mark">✄</span>Scrapbook Studio<span class="sub">carousel collage maker</span></div>
+    <div class="brand"><span class="mark">✄</span>digi scrap<span class="sub">carousel collage maker</span></div>
 
     <div class="tgroup"><label>Slides</label>
       <button class="stepper" id="slideMinus">−</button><span class="val" id="slideCount">5</span><button class="stepper" id="slidePlus">+</button>
@@ -4296,7 +4296,7 @@ async function openProject(file){
     syncTop();renderPane();buildInspector();fitView();autosave();
     SAVE.dirty=false;SAVE.fileAt=Date.now();paintSave();
     toast('Project opened.');
-  }catch(e){toast('That file does not look like a Scrapbook Studio project.');}
+  }catch(e){toast('That file does not look like a Digi Scrap project.');}
 }
 
 /* ============================================================
