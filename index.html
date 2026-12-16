@@ -369,7 +369,8 @@ input[type=text]:focus,textarea:focus{border-color:#4a4760}
         <h3>Automatic</h3>
         <button class="btn accent" id="aiBtn"><svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.4 4.4 1.6-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>Remove background</button>
         <div id="aiStatus"></div>
-        <div class="note" id="aiNote">Needs internet the first time — it downloads a model (~10&nbsp;MB), then your browser caches it. Only works in the local file, not the published web copy.</div>
+        <div id="aiPick" style="display:none;flex-wrap:wrap;gap:6px;margin:8px 0"></div>
+        <div class="note" id="aiNote">For the best cut-outs, double-click <b>Start Cutout Helper</b> in this folder first. It uses your Mac's own subject lifting and works offline. Without it, a weaker downloaded model is used.</div>
       </div>
       <div class="sect">
         <h3>By hand</h3>
@@ -3672,6 +3673,7 @@ async function openCutout(id){
   $('#shrinkR').value=CUT.shrink;$('#shrinkNum').textContent=String(CUT.shrink);
   $('#rimR').value=CUT.rim;$('#rimNum').textContent=String(CUT.rim);
   $('#aiStatus').style.display='none';
+  $('#aiPick').style.display='none';
   $('#cutModal').classList.add('on');
   requestAnimationFrame(fitCutCanvas);
   drawCut();
@@ -3795,10 +3797,85 @@ $('#brushSize').oninput=e=>{CUT.brush=+e.target.value;$('#brushNum').textContent
   $('#'+k+'R').oninput=e=>{CUT[k]=+e.target.value;$('#'+k+'Num').textContent=e.target.value;drawCut();};
 });
 $('#cutReset').onclick=()=>{
+  $('#aiPick').style.display='none';
   const m=CUT.mask.getContext('2d');
   m.globalCompositeOperation='source-over';m.fillStyle='#fff';m.fillRect(0,0,CUT.W,CUT.H);
   drawCut();
 };
+/* ---- Mac helper: Apple's subject lifting, run by cutout-helper/studio_server.py ---- */
+const HELPER='http://127.0.0.1:8777/cutout';
+/* Grey mask PNG -> white canvas whose alpha is the mask. Colour conversion is
+   off so soft edges keep their exact values. */
+async function greyToAlpha(b64){
+  const bytes=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0));
+  const bm=await createImageBitmap(new Blob([bytes],{type:'image/png'}),{colorSpaceConversion:'none'});
+  const c=document.createElement('canvas');c.width=CUT.W;c.height=CUT.H;
+  const x=c.getContext('2d');x.drawImage(bm,0,0,CUT.W,CUT.H);
+  const d=x.getImageData(0,0,CUT.W,CUT.H),p=d.data;
+  for(let i=0;i<p.length;i+=4){p[i+3]=p[i];p[i]=p[i+1]=p[i+2]=255;}
+  x.putImageData(d,0,0);
+  return c;
+}
+function useMasks(list){
+  const m=CUT.mask.getContext('2d');
+  m.globalCompositeOperation='source-over';
+  m.clearRect(0,0,CUT.W,CUT.H);
+  m.globalCompositeOperation='lighter';
+  list.forEach(c=>m.drawImage(c,0,0));
+  m.globalCompositeOperation='source-over';
+  drawCut();
+}
+/* One toggle per subject, so a group shot can be trimmed to just some people. */
+function showPicker(all,each){
+  const box=$('#aiPick'),on=new Set(each.map((_,i)=>i)),btns=[];
+  const paint=()=>btns.forEach((b,i)=>{b.style.opacity=on.has(i)?1:.3;b.setAttribute('aria-pressed',on.has(i));});
+  box.innerHTML='';
+  each.forEach((mask,i)=>{
+    const t=document.createElement('canvas');t.width=CUT.W;t.height=CUT.H;
+    const x=t.getContext('2d');x.drawImage(CUT.rec.img,0,0,CUT.W,CUT.H);
+    x.globalCompositeOperation='destination-in';x.drawImage(mask,0,0);
+    /* crop the thumbnail to the subject */
+    const p=mask.getContext('2d').getImageData(0,0,CUT.W,CUT.H).data;
+    let l=CUT.W,r=0,u=CUT.H,d=0;
+    for(let y=0;y<CUT.H;y+=4)for(let q=0;q<CUT.W;q+=4)if(p[(y*CUT.W+q)*4+3]>128){l=Math.min(l,q);r=Math.max(r,q);u=Math.min(u,y);d=Math.max(d,y);}
+    const th=document.createElement('canvas');th.width=th.height=120;
+    const w=Math.max(1,r-l),h=Math.max(1,d-u),k=120/Math.max(w,h);
+    th.getContext('2d').drawImage(t,l,u,w,h,(120-w*k)/2,(120-h*k)/2,w*k,h*k);
+    th.style.cssText='width:60px;height:60px;display:block';
+    const b=document.createElement('button');b.className='btn ghost';b.style.cssText='width:66px;height:66px;flex:0 0 66px;padding:2px;margin:0;display:grid;place-items:center';
+    b.title='Keep or remove this one';b.appendChild(th);
+    b.onclick=()=>{
+      on.has(i)?on.delete(i):on.add(i);paint();
+      /* everyone selected -> the combined mask, which has the cleanest overlaps */
+      useMasks(on.size===each.length?[all]:each.filter((_,j)=>on.has(j)));
+    };
+    btns.push(b);box.appendChild(b);
+  });
+  paint();box.style.display='flex';
+}
+/* Returns false when the helper isn't running, so the caller can fall back. */
+async function helperCut(){
+  const rec=CUT.rec;
+  const c=document.createElement('canvas');c.width=CUT.W;c.height=CUT.H;
+  c.getContext('2d').drawImage(rec.img,0,0,CUT.W,CUT.H);
+  const photo=await new Promise(ok=>c.toBlob(ok,rec.alpha?'image/png':'image/jpeg',.95));
+  let out;
+  try{
+    const r=await fetch(HELPER,{method:'POST',body:photo});
+    if(!r.ok)return false;
+    out=await r.json();
+  }catch(e){return false;}
+  if(CUT.rec!==rec)return true;               /* moved on to another photo */
+  if(!out.count){aiSay('Couldn’t find a clear subject in this photo. Try the lasso below.',true);return true;}
+  const masks=await Promise.all(out.masks.map(greyToAlpha));
+  if(CUT.rec!==rec)return true;
+  useMasks([masks[0]]);
+  if(out.count>1){
+    showPicker(masks[0],masks.slice(1));
+    aiSay('Done. Found '+out.count+' subjects — click one below to remove or add it back.');
+  }else aiSay('Done — tidy the edges with the brushes if you like.');
+  return true;
+}
 /* Where is this page running? Each case fails for a different reason. */
 function aiEnv(){
   if(window.self!==window.top)return 'sandbox';     // published artifact, inside a sandboxed frame
@@ -3831,7 +3908,14 @@ async function reachable(url){
 $('#aiBtn').onclick=async()=>{
   const env=aiEnv();
   $('#aiBtn').disabled=true;
-  aiSay('Checking the connection…');
+  $('#aiPick').style.display='none';
+  if(env!=='sandbox'){
+    aiSay('Finding the subject…');
+    let done=false;
+    try{done=await helperCut();}catch(e){}
+    if(done){$('#aiBtn').disabled=false;return;}
+  }
+  aiSay('Mac helper isn’t running, so trying the downloaded model…');
 
   if(env==='sandbox'){
     aiSay('This is the published web copy, and its sandbox blocks downloading the model — nothing you can change here.<br><br>'+
