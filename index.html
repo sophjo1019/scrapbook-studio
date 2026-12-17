@@ -2004,6 +2004,7 @@ function render(){
   const cropIt=CROP!=null?item(CROP):null;
   if(cropIt)drawCropGhost(ctx,cropIt);
   selItems().forEach(it=>{if(it!==cropIt)drawSelection(ctx,it,SEL.length===1);});
+  drawGroupHandle(ctx);
   ctx.restore();
 }
 function worldToScreen(x,y){return{x:x*VIEW.zoom+VIEW.ox,y:y*VIEW.zoom+VIEW.oy};}
@@ -2013,16 +2014,46 @@ function itemCorners(it){
   const hw=it.w/2,hh=(it.h||it.size||40)/2;
   return [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([px,py])=>worldToScreen(it.x+px*c-py*s,it.y+px*s+py*c));
 }
+/* One box round a multi-selection, with a knob that turns the whole lot together.
+   Mid-turn the box from the start of the drag is turned too, so it doesn't jump about. */
+function groupBox(){
+  if(MODE==='grouprotate'){
+    const {box,c,delta}=drag;
+    const co=Math.cos(rad(delta)),si=Math.sin(rad(delta));
+    const P=box.map(q=>worldToScreen(c.x+(q.x-c.x)*co-(q.y-c.y)*si,c.y+(q.x-c.x)*si+(q.y-c.y)*co));
+    return {P,knob:knobFor(P),c};
+  }
+  if(SEL.length<2||CROP!=null)return null;
+  const all=selItems().flatMap(itemCorners);
+  if(!all.length)return null;
+  const xs=all.map(q=>q.x),ys=all.map(q=>q.y);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const P=[{x:x0,y:y0},{x:x1,y:y0},{x:x1,y:y1},{x:x0,y:y1}];
+  return {P,knob:knobFor(P),c:screenToWorld((x0+x1)/2,(y0+y1)/2)};
+}
+function knobFor(P){
+  const mid={x:(P[0].x+P[1].x)/2,y:(P[0].y+P[1].y)/2};
+  const nx=P[0].x-P[3].x,ny=P[0].y-P[3].y,L=Math.hypot(nx,ny)||1;   /* straight out of the top edge */
+  return {mid,x:mid.x+nx/L*26,y:mid.y+ny/L*26};
+}
+function drawGroupHandle(ctx){
+  const g=groupBox();if(!g)return;
+  const {P,knob}=g;
+  ctx.save();
+  ctx.strokeStyle='#ff5c8a';ctx.lineWidth=1.4;ctx.setLineDash([6,4]);
+  ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<4;i++)ctx.lineTo(P[i].x,P[i].y);ctx.closePath();ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();ctx.moveTo(knob.mid.x,knob.mid.y);ctx.lineTo(knob.x,knob.y);ctx.stroke();
+  ctx.fillStyle='#ff5c8a';ctx.beginPath();ctx.arc(knob.x,knob.y,5.5,0,7);ctx.fill();
+  ctx.restore();
+}
 function drawSelection(ctx,it,full){
   const P=itemCorners(it);
   ctx.save();
   ctx.strokeStyle='#ff5c8a';ctx.lineWidth=1.6;
   ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<4;i++)ctx.lineTo(P[i].x,P[i].y);ctx.closePath();ctx.stroke();
   if(full){
-    const mid={x:(P[0].x+P[1].x)/2,y:(P[0].y+P[1].y)/2};
-    const nx=(P[0].y-P[3].y),ny=(P[3].x-P[0].x);
-    const L=Math.hypot(nx,ny)||1;
-    const rp={x:mid.x+nx/L*26,y:mid.y+ny/L*26};
+    const rp=knobFor(P),mid=rp.mid;
     ctx.beginPath();ctx.moveTo(mid.x,mid.y);ctx.lineTo(rp.x,rp.y);ctx.stroke();
     ctx.fillStyle='#ff5c8a';ctx.beginPath();ctx.arc(rp.x,rp.y,5.5,0,7);ctx.fill();
     ctx.fillStyle='#fff';ctx.strokeStyle='#ff5c8a';ctx.lineWidth=1.8;
@@ -2169,12 +2200,14 @@ function hitTest(sx,sy){
   return null;
 }
 function handleAt(sx,sy){
-  const it=soloSel();if(!it)return null;
+  const it=soloSel();
+  if(!it){
+    const g=groupBox();
+    return g&&Math.hypot(g.knob.x-sx,g.knob.y-sy)<11?{kind:'grouprotate',g}:null;
+  }
   const P=itemCorners(it);
   for(let i=0;i<4;i++)if(Math.hypot(P[i].x-sx,P[i].y-sy)<10)return{kind:'resize',i};
-  const mid={x:(P[0].x+P[1].x)/2,y:(P[0].y+P[1].y)/2};
-  const nx=(P[0].y-P[3].y),ny=(P[3].x-P[0].x),L=Math.hypot(nx,ny)||1;
-  const rp={x:mid.x+nx/L*26,y:mid.y+ny/L*26};
+  const rp=knobFor(P);
   if(Math.hypot(rp.x-sx,rp.y-sy)<11)return{kind:'rotate'};
   return null;
 }
@@ -2283,6 +2316,13 @@ cv.addEventListener('pointerdown',e=>{
   }
   if(spaceDown||e.button===1){MODE='pan';drag={sx:p.x,sy:p.y,ox:VIEW.ox,oy:VIEW.oy};cv.style.cursor='grabbing';return;}
   const hn=handleAt(p.x,p.y);
+  if(hn&&hn.kind==='grouprotate'){
+    const {c,P}=hn.g,cs=worldToScreen(c.x,c.y);
+    drag={c,box:P.map(q=>screenToWorld(q.x,q.y)),delta:0,a0:Math.atan2(p.y-cs.y,p.x-cs.x),
+          orig:selItems().map(i=>({id:i.id,x:i.x,y:i.y,rot:i.rot||0}))};
+    MODE='grouprotate';
+    return;
+  }
   if(hn){
     const it=soloSel();
     MODE=hn.kind;
@@ -2308,7 +2348,7 @@ window.addEventListener('pointermove',e=>{
   if(!MODE){
     const p=cvPt(e);
     const hn=handleAt(p.x,p.y);
-    cv.style.cursor=spaceDown?'grab':(hn?(hn.kind==='rotate'?'grab':'nwse-resize'):(hitTest(p.x,p.y)?'move':'default'));
+    cv.style.cursor=spaceDown?'grab':(hn?(hn.kind==='rotate'||hn.kind==='grouprotate'?'grab':'nwse-resize'):(hitTest(p.x,p.y)?'move':'default'));
     return;
   }
   const p=cvPt(e);
@@ -2346,6 +2386,21 @@ window.addEventListener('pointermove',e=>{
     if(e.shiftKey)deg=Math.round(deg/15)*15;
     drag.it.rot=Math.round(deg*10)/10;
     updateSelInfo();requestRender();return;
+  }
+  if(MODE==='grouprotate'){
+    const cs=worldToScreen(drag.c.x,drag.c.y);
+    let d=(Math.atan2(p.y-cs.y,p.x-cs.x)-drag.a0)*180/Math.PI;
+    if(e.shiftKey)d=Math.round(d/15)*15;
+    drag.delta=d;
+    const co=Math.cos(rad(d)),si=Math.sin(rad(d));
+    drag.orig.forEach(o=>{const it=item(o.id);if(!it)return;
+      const dx=o.x-drag.c.x,dy=o.y-drag.c.y;
+      it.x=Math.round((drag.c.x+dx*co-dy*si)*10)/10;
+      it.y=Math.round((drag.c.y+dx*si+dy*co)*10)/10;
+      const r=((o.rot+d)%360+540)%360-180;          /* keep inside the slider's -180..180 */
+      it.rot=Math.round(r*10)/10;
+    });
+    requestRender();return;
   }
   if(MODE==='resize'){
     const it=drag.it;
@@ -3350,7 +3405,7 @@ function buildInspector(){
   const it=soloSel();
   if(!it){
     const d=el('div','',SEL.length>1
-      ? `<div style="padding:26px 18px;color:var(--dim2);font-size:11.5px;line-height:1.6;text-align:center">${SEL.length} items selected.<br><br>Drag to move them together, or press <kbd class="kbd">⌫</kbd> to delete.</div>`
+      ? `<div style="padding:26px 18px;color:var(--dim2);font-size:11.5px;line-height:1.6;text-align:center">${SEL.length} items selected.<br><br>Drag to move them together, turn the round handle to rotate them, or press <kbd class="kbd">⌫</kbd> to delete.</div>`
       : `<div id="insEmpty">Nothing selected.<br><br>Click an element on the canvas to style it.<br><br><kbd class="kbd">⌫</kbd> delete · <kbd class="kbd">⌘D</kbd> duplicate<br><kbd class="kbd">⌘C</kbd> copy · <kbd class="kbd">⌘V</kbd> paste<br><kbd class="kbd">[</kbd> <kbd class="kbd">]</kbd> layer order<br>arrow keys nudge</div>`);
     ins.appendChild(d);return;
   }
