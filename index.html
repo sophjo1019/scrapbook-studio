@@ -1559,6 +1559,7 @@ function drawSticker(ctx,it){
   const def=STICKERS[it.kind];if(!def)return;
   const col=it.col||def.c;
   const o=svgImg(it.kind+'|'+col,def.svg(col));
+  if(it.flip)ctx.scale(-1,1);
   shadowOn(ctx,it.sh,.5);
   if(o.ok)ctx.drawImage(o.img,-it.w/2,-it.h/2,it.w,it.h);
   shadowOff(ctx);
@@ -3535,6 +3536,13 @@ function insSticker(b,it){
   s2.appendChild(ctl('Fill',colIn(it.col||STICKERS[it.kind].c,v=>it.col=v)));
   s2.appendChild(swatchRow(PALETTE,it.col,v=>it.col=v));
   b.appendChild(s2);
+
+  const s3=sect('Flip');
+  const fl=el('div','chips');
+  const f1=el('button','chip'+(it.flip?' on':''),'Mirror');
+  f1.onclick=()=>{it.flip=!it.flip;f1.classList.toggle('on');commit();};
+  fl.appendChild(f1);s3.appendChild(fl);
+  b.appendChild(s3);
 }
 function insTape(b,it){
   const s=sect('Tape');
