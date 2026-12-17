@@ -867,6 +867,20 @@ function fitRect(iw,ih,w,h,mode,cz,cx,cy){
   const dw=iw*s,dh=ih*s;
   return {x:-(dw-w)/2+(cx||0)*Math.abs(dw-w)/2, y:-(dh-h)/2+(cy||0)*Math.abs(dh-h)/2, w:dw, h:dh};
 }
+/* a picture turned in quarter turns inside its frame (cached per record) */
+const TURNED=new WeakMap();
+function turned(rec,turn){
+  const q=(turn||0)%4;
+  if(!q||!rec||!rec.img.complete||!rec.img.naturalWidth)return rec;
+  let m=TURNED.get(rec.img);if(!m)TURNED.set(rec.img,m={});
+  if(!m[q]){
+    const iw=rec.img.naturalWidth,ih=rec.img.naturalHeight,c=document.createElement('canvas');
+    c.width=q%2?ih:iw;c.height=q%2?iw:ih;
+    const x=c.getContext('2d');x.translate(c.width/2,c.height/2);x.rotate(q*Math.PI/2);x.drawImage(rec.img,-iw/2,-ih/2);
+    m[q]=c;
+  }
+  return {...rec,img:m[q],w:q%2?rec.h:rec.w,h:q%2?rec.w:rec.h};
+}
 /* draws an image into x,y,w,h honouring cover/contain + crop + filter + grain */
 function paintImg(ctx,rec,x,y,w,h,it){
   if(!rec||!rec.img.complete||!rec.img.naturalWidth){
@@ -875,6 +889,7 @@ function paintImg(ctx,rec,x,y,w,h,it){
     ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('photo',x+w/2,y+h/2);
     return;
   }
+  rec=turned(rec,it.turn);
   const mode=rec.isCut?'contain':'cover';
   PAINT.set(it,{x,y,w,h});
   const f=fitRect(rec.w,rec.h,w,h,mode,it.cz,it.cx,it.cy);
@@ -2230,7 +2245,7 @@ function cropStore(it){
 }
 function cropRect(it){
   const wid=it.type==='widget';
-  const rec=IMAGES.get(wid?(it.data||{})[CROPKEY]:it.img);
+  const src=IMAGES.get(wid?(it.data||{})[CROPKEY]:it.img),rec=wid?src:turned(src,it.turn);
   const P=wid?(WPAINT.get(it)||{})[CROPKEY]:PAINT.get(it);
   if(!rec||!P)return null;
   const mode=!wid&&rec.isCut?'contain':'cover';
@@ -3489,6 +3504,20 @@ function photoPicker(b,cur,on,label){
 }
 function insPhoto(b,it){
   const s=sect('Frame');
+  const shape=el('div','chips');shape.style.marginBottom='8px';
+  const wide=it.w>(it.h||it.w);
+  [['▯ Tall',false],['▭ Wide',true]].forEach(([n,want])=>{
+    const c=el('button','chip'+((it.h||it.w)!==it.w&&wide===want?' on':''),n);
+    c.onclick=()=>{
+      const h=it.h||it.w;
+      if(it.w!==h&&wide===want)return;
+      const lo=Math.min(it.w,h),hi=it.w===h?Math.round(it.w*1.33):Math.max(it.w,h);   /* square: stretch it */
+      it.w=want?hi:lo;it.h=want?lo:hi;it.cx=0;it.cy=0;
+      commit();buildInspector();
+    };
+    shape.appendChild(c);
+  });
+  s.appendChild(shape);
   const fg=el('div','grid2');
   const ar=it.w/(it.h||it.w), pw=ar>=1?400:400*ar, ph=ar>=1?400/ar:400;
   FRAME_IDS.forEach(k=>{
@@ -3559,10 +3588,16 @@ function insPhoto(b,it){
   const f1=el('button','chip'+(it.flip?' on':''),'Mirror');
   f1.onclick=()=>{it.flip=!it.flip;f1.classList.toggle('on');commit();};
   const f2=el('button','chip','Fit to photo');
-  f2.onclick=()=>{const r=IMAGES.get(it.img);if(r){it.h=Math.round(aspectH(r,it.w));commit();}};
+  f2.onclick=()=>{const r=turned(IMAGES.get(it.img),it.turn);if(r){it.h=Math.round(aspectH(r,it.w));commit();}};
   const f3=el('button','chip','Reset crop');
   f3.onclick=()=>{resetCrop(it);commit();};
-  fl.append(f1,f2,f3);s3.appendChild(fl);
+  const f4=el('button','chip','↻ Turn photo');
+  f4.onclick=()=>{
+    it.turn=((it.turn||0)+1)%4;it.cx=0;it.cy=0;
+    if((it.frame||'none')==='none')[it.w,it.h]=[it.h||it.w,it.w];   /* bare photo: the box turns with it */
+    commit();buildInspector();
+  };
+  fl.append(f4,f1,f2,f3);s3.appendChild(fl);
   b.appendChild(s3);
 
   const s4=sect('');
@@ -3571,7 +3606,7 @@ function insPhoto(b,it){
    s4.appendChild(btn(again?'✂  Edit this cutout':'✂  Cut this photo out','accent',()=>{if(it.img)openCutout(it.img);}));
    if(r&&r.isCut&&r.origSrc)s4.appendChild(btn('↩  Revert to original','',()=>revertCut(r.id)));}
   b.appendChild(s4);
-  photoPicker(b,it.img,v=>{it.img=v;},'Swap photo');
+  photoPicker(b,it.img,v=>{it.img=v;delete it.turn;},'Swap photo');
 }
 function insText(b,it){
   const s=sect('Words');
@@ -4181,7 +4216,7 @@ $('#cutApply').onclick=async()=>{
     setPane('photos');
     const on=ST.items.filter(i=>i.type==='photo'&&i.img===base.id);
     if(on.length){
-      on.forEach(i=>{i.frame='none';i.sh=3;i.cz=1;i.cx=0;i.cy=0;i.h=Math.round(aspectH(base,i.w));});
+      on.forEach(i=>{i.frame='none';i.sh=3;i.cz=1;i.cx=0;i.cy=0;i.h=Math.round(aspectH(turned(base,i.turn),i.w));});
       SEL=[on[on.length-1].id];buildInspector();commit();
       toast('Cut out. Revert to original is in the photo\u2019s panel.');
     }else{
