@@ -208,6 +208,7 @@ main{flex:1;display:flex;min-height:0}
 .row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .row>label{font-size:11px;color:var(--dim);flex:0 0 66px}
 .row>.f{flex:1;min-width:0}
+input.dimnum{width:58px;flex:none;background:var(--panel3);border:1px solid var(--line);border-radius:8px;padding:4px 6px;font-size:11.5px;outline:none}
 input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:3px;background:var(--panel3);outline:none}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);cursor:pointer;border:2px solid var(--panel)}
 input[type=color]{width:30px;height:26px;border:1px solid var(--line);border-radius:7px;background:var(--panel3);cursor:pointer;padding:2px}
@@ -2544,6 +2545,14 @@ function updateSelInfo(){
   if(!it){el.style.display=SEL.length>1?'flex':'none';if(SEL.length>1)el.textContent=`${SEL.length} selected`;return;}
   el.style.display='flex';
   el.textContent=`${Math.round(it.w)}×${Math.round(itemH(it))} · ${Math.round(it.rot||0)}°`;
+  if(it.type==='photo')$$('#inspector [data-dim]').forEach(i=>{
+    if(i===document.activeElement)return;
+    const v=Math.round(i.dataset.dim==='w'?it.w:itemH(it));
+    if(i.type==='range'){
+      i.max=Math.max(+i.max,v);i.value=v;
+      const n=i.closest('.row').querySelector('.num');if(n)n.textContent=v+'px';   /* the Size row */
+    }else i.value=v;
+  });
 }
 
 /* ============================================================
@@ -3472,12 +3481,13 @@ function insCommon(b,it){
   s.appendChild(rowRange('Rotate',it.rot||0,-180,180,.5,v=>it.rot=v,v=>Math.round(v)+'°'));
   s.appendChild(rowRange('Opacity',it.op==null?1:it.op,.05,1,.01,v=>it.op=v,v=>Math.round(v*100)+'%'));
   s.appendChild(rowRange('Shadow',it.sh==null?1:it.sh,0,3,1,v=>it.sh=v,v=>['none','soft','lifted','floating'][v]));
-  s.appendChild(rowRange('Size',it.w,20,Math.max(Math.round(ST.SW*2.5),Math.ceil(it.w)),1,v=>{
+  const sizeRow=s.appendChild(rowRange('Size',it.w,20,Math.max(Math.round(ST.SW*2.5),Math.ceil(it.w)),1,v=>{
     const k=v/it.w;it.w=v;
     if(it.type==='text')it.size=Math.max(6,Math.round(it.size*k));
     else {it.h=Math.round(it.h*k);if(it.type==='scrap')it.hug=false;}
     updateSelInfo();
   },v=>Math.round(v)+'px'));
+  if(it.type==='photo')sizeRow.querySelector('input').dataset.dim='w';
   b.appendChild(s);
 
   const s2=sect('Order');
@@ -3502,7 +3512,31 @@ function photoPicker(b,cur,on,label){
   });
   s.appendChild(g);b.appendChild(s);
 }
+/* one side of a photo: slider plus a box to type an exact number */
+function dimRow(label,it,key){
+  const max=Math.max(Math.round((key==='w'?ST.SW:ST.SH)*2.5),Math.ceil(it[key]));
+  const r=el('div','row');r.appendChild(el('label','',label));
+  const f=el('div','f'),rng=rngIn(it[key],20,max,1,v=>{it[key]=v;updateSelInfo();});
+  f.appendChild(rng);r.appendChild(f);
+  const n=el('input','dimnum');n.type='number';n.min=20;n.step=1;n.value=Math.round(it[key]);
+  n.setAttribute('aria-label',label+' in pixels');
+  n.onchange=()=>{
+    const v=parseFloat(n.value);
+    if(!(v>0)){n.value=Math.round(it[key]);return;}
+    it[key]=Math.max(20,Math.min(10000,Math.round(v)));
+    n.value=it[key];commit();updateSelInfo();
+  };
+  rng.dataset.dim=key;n.dataset.dim=key;
+  r.appendChild(n);
+  return r;
+}
 function insPhoto(b,it){
+  const sz=sect('Width and height');
+  sz.appendChild(dimRow('Width',it,'w'));
+  sz.appendChild(dimRow('Height',it,'h'));
+  sz.appendChild(el('p','note','In pixels. You can also hold Alt / Option while dragging a corner.'));
+  b.appendChild(sz);
+
   const s=sect('Frame');
   const shape=el('div','chips');shape.style.marginBottom='8px';
   const wide=it.w>(it.h||it.w);
@@ -4087,7 +4121,7 @@ $('#aiBtn').onclick=async()=>{
 
   if(env==='sandbox'){
     aiSay('This is the published web copy, and its sandbox blocks downloading the model — nothing you can change here.<br><br>'+
-      'Open <b>scrapbook-studio.html</b> from your Desktop folder instead and the button works. Meanwhile the lasso and brushes below do the job by hand.',true);
+      'Open <b>index.html</b> from your Desktop folder instead and the button works. Meanwhile the lasso and brushes below do the job by hand.',true);
     $('#aiBtn').disabled=false;return;
   }
   if(!navigator.onLine){
@@ -4115,7 +4149,7 @@ $('#aiBtn').onclick=async()=>{
       why='The CDN is reachable, but your browser refused to load module code into a page opened straight from a file — some browsers block that. '+
           'Serve the folder over localhost instead. In Terminal, from the folder holding this file:<br>'+
           '<code style="display:block;margin:6px 0;padding:5px 7px;background:#000;border-radius:6px;color:#9fe">python3 -m http.server 8777</code>'+
-          'then open <code>http://localhost:8777/scrapbook-studio.html</code>.';
+          'then open <code>http://localhost:8777/index.html</code>.';
     }else{
       why='The CDN is reachable but the module would not load.';
     }
@@ -4338,7 +4372,7 @@ async function openExport(){
   const dl=await getDL();
   const sandboxed=(window.self!==window.top)&&!dl;
   $('#expWarn').innerHTML=sandboxed
-    ? '<div class="warn">Saving files may be blocked in this embedded view. If nothing downloads, open the local <b>scrapbook-studio.html</b> file in your browser and export from there — same tool, no restrictions.</div>'
+    ? '<div class="warn">Saving files may be blocked in this embedded view. If nothing downloads, open the local <b>index.html</b> file in your browser and export from there — same tool, no restrictions.</div>'
     : '';
   const grid=$('#expGrid');grid.innerHTML='';
   for(let i=0;i<ST.slides;i++){
@@ -4504,7 +4538,7 @@ async function saveProject(){
     let ok=false;
     try{ok=await download(filename,blob);}catch(e){ok=false;}
     if(ok){saved();toast('Saved '+filename+' — '+sz+'. Reopen it with the Open button.',4200);return;}
-    linkPanel('This embedded copy could not write the file. Click below, and if nothing arrives, open scrapbook-studio.html on your Mac and save from there.',
+    linkPanel('This embedded copy could not write the file. Click below, and if nothing arrives, open index.html on your Mac and save from there.',
       [{name:filename,blob,label:'Download '+filename+' ('+sz+')',onsave:saved}]);
     return;
   }
