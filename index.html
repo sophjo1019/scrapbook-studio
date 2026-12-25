@@ -2505,7 +2505,7 @@ window.addEventListener('pointermove',e=>{
       const r=((o.rot+d)%360+540)%360-180;          /* keep inside the slider's -180..180 */
       it.rot=Math.round(r*10)/10;
     });
-    requestRender();return;
+    updateSelInfo(d);requestRender();return;
   }
   if(MODE==='groupresize'){
     const {anchor:A,d,d0,kmin,orig}=drag;
@@ -2570,7 +2570,7 @@ function movePinch(){
     it.rot=r(((o.rot+turn*180/Math.PI)%360+540)%360-180);
     if(it.type==='scrap')it.hug=false;
   });
-  updateSelInfo();requestRender();
+  updateSelInfo(turn*180/Math.PI);requestRender();
 }
 function endPtr(e){
   const wasTouch=TOUCH.delete(e.pointerId);
@@ -2591,7 +2591,7 @@ window.addEventListener('pointercancel',endPtr);
 window.addEventListener('pointerup',endPtr);
 function finishPtr(){
   if(MODE&&MODE!=='pan'&&MODE!=='marquee'&&snap()!==lastSnap)commit();
-  if(MODE)requestRender();
+  if(MODE){updateSelInfo();requestRender();}
   MODE=null;drag=null;cv.style.cursor=spaceDown?'grab':'default';
 }
 function marqueeSelect(d,add){
@@ -2657,10 +2657,15 @@ function focusSlide(i){
   syncZoom();requestRender();
 }
 function syncZoom(){const v=Math.round(VIEW.zoom*100)+'%';$('#zoomVal').textContent=v;$('#zLabel').textContent=v;}
-function updateSelInfo(){
+/* turn: how far a multi-selection has been rotated so far in this gesture, in degrees */
+function updateSelInfo(turn){
   const el=$('#selInfo');
   const it=soloSel();
-  if(!it){el.style.display=SEL.length>1?'flex':'none';if(SEL.length>1)el.textContent=`${SEL.length} selected`;return;}
+  if(!it){
+    el.style.display=SEL.length>1?'flex':'none';
+    if(SEL.length>1)el.textContent=`${SEL.length} selected`+(turn==null?'':` · ${Math.round(((turn%360)+540)%360-180)}°`);
+    return;
+  }
   el.style.display='flex';
   el.textContent=`${Math.round(it.w)}×${Math.round(itemH(it))} · ${Math.round(it.rot||0)}°`;
   if(it.type==='photo')$$('#inspector [data-dim]').forEach(i=>{
