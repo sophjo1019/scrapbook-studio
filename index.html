@@ -215,6 +215,14 @@ input[type=color]{width:30px;height:26px;border:1px solid var(--line);border-rad
 input[type=text],textarea{width:100%;background:var(--panel3);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;outline:none;resize:vertical}
 textarea{min-height:58px;line-height:1.4}
 input[type=text]:focus,textarea:focus{border-color:#4a4760}
+.sect.multi .photos{grid-template-columns:repeat(auto-fill,minmax(68px,1fr))}
+.slottabs{display:grid;grid-template-columns:repeat(4,minmax(0,72px));gap:5px}
+.slottab{position:relative;aspect-ratio:1;padding:0;border-radius:8px;overflow:hidden;background:var(--panel2);border:2px solid var(--line);cursor:pointer}
+.slottab img{width:100%;height:100%;object-fit:cover;display:block;opacity:.6}
+.slottab span{position:absolute;left:3px;bottom:3px;min-width:16px;height:16px;border-radius:5px;background:rgba(0,0,0,.65);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.slottab.on{border-color:var(--accent)}
+.slottab.on img{opacity:1}
+.slottab.on span{background:var(--accent)}
 .chips{display:flex;flex-wrap:wrap;gap:5px}
 .chip{padding:4px 9px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);font-size:11px;font-weight:500;cursor:pointer}
 .chip:hover{background:var(--panel3)}
@@ -1688,12 +1696,20 @@ function hugLocation(ctx,it){
 /* Where each picture slot of a widget was last painted, so it can be cropped on the canvas. */
 const WPAINT=new WeakMap();
 const slotCrop=(d,k)=>(d.crop&&d.crop[k])||{};
+/* A slot's picture can be turned (quarter turns) and tilted (degrees). When tilted it is
+   fitted to the box that encloses the tilted frame, so no corner is ever left empty. */
+function slotBox(x,y,w,h,tilt){
+  const a=rad(tilt||0),c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a)),bw=w*c+h*s,bh=w*s+h*c;
+  return {x:x+(w-bw)/2,y:y+(h-bh)/2,w:bw,h:bh};
+}
 function paintSlot(ctx,it,key,rec,x,y,w,h){
   let m=WPAINT.get(it);if(!m)WPAINT.set(it,m={});
   m[key]={x,y,w,h};
-  const c=slotCrop(it.data||{},key),f=fitRect(rec.w,rec.h,w,h,'cover',c.cz,c.cx,c.cy);
+  const c=slotCrop(it.data||{},key),r=turned(rec,c.turn),B=slotBox(x,y,w,h,c.tilt);
+  const f=fitRect(r.w,r.h,B.w,B.h,'cover',c.cz,c.cx,c.cy);
   ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
-  ctx.drawImage(rec.img,x+f.x,y+f.y,f.w,f.h);
+  if(c.tilt){ctx.translate(x+w/2,y+h/2);ctx.rotate(rad(c.tilt));ctx.translate(-(x+w/2),-(y+h/2));}
+  ctx.drawImage(r.img,B.x+f.x,B.y+f.y,f.w,f.h);
   ctx.restore();
 }
 function drawWidget(ctx,it){
@@ -2306,12 +2322,13 @@ function cropStore(it){
 }
 function cropRect(it){
   const wid=it.type==='widget';
-  const src=IMAGES.get(wid?(it.data||{})[CROPKEY]:it.img),rec=wid?src:turned(src,it.turn);
-  const P=wid?(WPAINT.get(it)||{})[CROPKEY]:PAINT.get(it);
-  if(!rec||!P)return null;
-  const mode=!wid&&rec.isCut?'contain':'cover';
   const c=wid?slotCrop(it.data,CROPKEY):it;
-  return {rec,P,mode,f:fitRect(rec.w,rec.h,P.w,P.h,mode,c.cz,c.cx,c.cy)};
+  const rec=turned(IMAGES.get(wid?(it.data||{})[CROPKEY]:it.img),c.turn);
+  const F=wid?(WPAINT.get(it)||{})[CROPKEY]:PAINT.get(it);      /* the visible frame */
+  if(!rec||!F)return null;
+  const tilt=wid?c.tilt||0:0,P=tilt?slotBox(F.x,F.y,F.w,F.h,tilt):F;  /* what the picture is fitted to */
+  const mode=!wid&&rec.isCut?'contain':'cover';
+  return {rec,P,F,tilt,mode,f:fitRect(rec.w,rec.h,P.w,P.h,mode,c.cz,c.cx,c.cy)};
 }
 /* which filled picture slot of a widget is under a screen point, if any */
 function slotAt(it,sx,sy){
@@ -2331,7 +2348,12 @@ function cropSet(it,R,cz,fx,fy){
 /* dx,dy in item-local px (already un-rotated); (qx,qy) = zoom anchor relative to the picture frame */
 function cropMove(it,dx,dy,zoomF,qx,qy){
   const R=cropRect(it);if(!R)return;
-  if(it.flip){dx=-dx;if(qx!=null)qx=R.P.w-qx;}
+  if(it.flip){dx=-dx;if(qx!=null)qx=R.F.w-qx;}
+  if(R.tilt){                                   /* work along the tilted picture's own axes */
+    const a=-rad(R.tilt),co=Math.cos(a),si=Math.sin(a);
+    [dx,dy]=[dx*co-dy*si,dx*si+dy*co];
+    if(qx!=null){const ux=qx-R.F.w/2,uy=qy-R.F.h/2;qx=R.P.w/2+ux*co-uy*si;qy=R.P.h/2+ux*si+uy*co;}
+  }
   const cz0=cropStore(it).cz||1,cz=clamp(cz0*zoomF,1,6),k=cz/cz0;
   let {x,y,w,h}=R.f;
   if(qx==null){qx=R.P.w/2;qy=R.P.h/2;}
@@ -2344,11 +2366,11 @@ function toLocalDelta(it,sx,sy){      /* screen-pixel delta -> item-local delta 
 }
 function cropPtLocal(it,sx,sy){      /* screen point -> position inside the picture frame */
   const l=localPt(it,screenToWorld(sx,sy)),R=cropRect(it);
-  return R?{x:l.x-R.P.x,y:l.y-R.P.y}:{x:0,y:0};
+  return R?{x:l.x-R.F.x,y:l.y-R.F.y}:{x:0,y:0};
 }
 function enterCrop(it,key){
   if(!it||(it.type!=='photo'&&it.type!=='widget'))return;
-  SEL=[it.id];CROP=it.id;CROPKEY=key||'img';
+  SEL=[it.id];CROP=it.id;CROPKEY=key||'img';SLOTTAB.set(it.id,CROPKEY);
   $('#cropBar').classList.add('on');
   buildInspector();requestRender();
 }
@@ -2362,18 +2384,19 @@ $('#cropReset').onclick=()=>{const it=item(CROP);if(it){resetCrop(it);requestRen
 /* Faint ghost of the whole picture outside the frame, so you can see what you're cropping away. */
 function drawCropGhost(ctx,it){
   const R=cropRect(it);if(!R)return;
-  const {rec,P,f}=R,Z=VIEW.zoom;
+  const {rec,P,F,tilt,f}=R,Z=VIEW.zoom;
   ctx.save();
   ctx.translate(VIEW.ox,VIEW.oy);ctx.scale(Z,Z);
   ctx.translate(it.x,it.y);if(it.rot)ctx.rotate(rad(it.rot));
   ctx.save();
-  ctx.beginPath();ctx.rect(-1e5,-1e5,2e5,2e5);ctx.rect(P.x,P.y,P.w,P.h);ctx.clip('evenodd');
+  ctx.beginPath();ctx.rect(-1e5,-1e5,2e5,2e5);ctx.rect(F.x,F.y,F.w,F.h);ctx.clip('evenodd');
   ctx.globalAlpha=.4;
   if(it.flip){ctx.translate(P.x+P.w,0);ctx.scale(-1,1);ctx.translate(-P.x,0);}
+  if(tilt){ctx.translate(F.x+F.w/2,F.y+F.h/2);ctx.rotate(rad(tilt));ctx.translate(-(F.x+F.w/2),-(F.y+F.h/2));}
   ctx.drawImage(rec.img,P.x+f.x,P.y+f.y,f.w,f.h);
   ctx.restore();
   ctx.strokeStyle='#ff5c8a';ctx.lineWidth=2/Z;ctx.setLineDash([6/Z,4/Z]);
-  ctx.strokeRect(P.x,P.y,P.w,P.h);
+  ctx.strokeRect(F.x,F.y,F.w,F.h);
   ctx.restore();
 }
 
@@ -2385,7 +2408,7 @@ cv.addEventListener('pointerdown',e=>{
     const cit=item(CROP);
     if(!cit){exitCrop();}
     else if(PTRS.size>=1||inItem(cit,screenToWorld(p.x,p.y))){
-      if(cit.type==='widget'&&!PTRS.size){const k=slotAt(cit,p.x,p.y);if(k&&k!==CROPKEY){CROPKEY=k;buildInspector();requestRender();}}
+      if(cit.type==='widget'&&!PTRS.size){const k=slotAt(cit,p.x,p.y);if(k&&k!==CROPKEY){CROPKEY=k;SLOTTAB.set(cit.id,k);buildInspector();requestRender();}}
       PTRS.set(e.pointerId,p);
       MODE='crop';
       if(PTRS.size===1||!drag)drag={it:cit,last:p};
@@ -3859,6 +3882,7 @@ function insScrap(b,it){
   }
   b.appendChild(s2);
 }
+const SLOTTAB=new Map();      /* item id -> the photo slot whose tab is open */
 function insWidget(b,it){
   const d=it.data=it.data||{};
   const s=sect(WIDGETS[it.kind].n);
@@ -3928,16 +3952,43 @@ function insWidget(b,it){
   }
   b.appendChild(s);
   const ks=widgetImgKeys(WIDGETS[it.kind].mk());
-  ks.forEach((k,i)=>{
-    photoPicker(b,d[k],v=>{d[k]=v;if(d.crop)delete d.crop[k];},ks.length>1?'Photo '+(i+1):'Picture inside');
+  /* several slots share one picker: tabs choose which slot it fills */
+  const open=CROP===it.id?CROPKEY:SLOTTAB.get(it.id);
+  (ks.length>1?[ks.includes(open)?open:ks[0]]:ks).forEach(k=>{
+    const n=ks.indexOf(k)+1;
+    photoPicker(b,d[k],v=>{d[k]=v;if(d.crop)delete d.crop[k];},ks.length>1?'Photos \u00b7 editing '+n+' of '+ks.length:'Picture inside');
+    if(ks.length>1){
+      const tabs=el('div','slottabs');
+      ks.forEach((key,j)=>{
+        const t=el('button','slottab'+(key===k?' on':'')),rec=IMAGES.get(d[key]);
+        t.type='button';t.setAttribute('aria-label','Photo '+(j+1)+(rec?'':', empty'));t.setAttribute('aria-pressed',key===k);
+        if(rec){const im=el('img');im.src=rec.src;im.alt='';t.appendChild(im);}
+        t.appendChild(el('span','',String(j+1)));
+        t.onclick=()=>{
+          SLOTTAB.set(it.id,key);
+          if(CROP===it.id){if(IMAGES.get(d[key]))CROPKEY=key;else exitCrop();}
+          buildInspector();requestRender();
+        };
+        tabs.appendChild(t);
+      });
+      b.lastChild.classList.add('multi');     /* small thumbnails, controls above them */
+      b.lastChild.insertBefore(tabs,b.lastChild.querySelector('.photos'));
+    }
+    const above=node=>b.lastChild.insertBefore(node,b.lastChild.querySelector('.photos'));
     if(!IMAGES.get(d[k]))return;
     const on=CROP===it.id&&CROPKEY===k;
     const row=el('div','chips');
     const c1=el('button','chip'+(on?' on':''),on?'Done cropping':'Crop');
     c1.onclick=()=>{on?exitCrop():enterCrop(it,k);};
     const c2=el('button','chip','Reset crop');
-    c2.onclick=()=>{if(d.crop)delete d.crop[k];requestRender();commit();};
-    row.append(c1,c2);b.lastChild.appendChild(row);
+    c2.onclick=()=>{const c=d.crop&&d.crop[k];if(c){delete c.cz;delete c.cx;delete c.cy;}requestRender();commit();};
+    row.append(c1,c2);above(row);
+    if(it.kind!=='photostrip')return;
+    const store=()=>{d.crop=d.crop||{};return d.crop[k]=d.crop[k]||{};};
+    const turn=el('button','chip','Rotate 90\u00b0');
+    turn.onclick=()=>{const c=store();c.turn=((c.turn||0)+1)%4;c.cx=0;c.cy=0;requestRender();commit();buildInspector();};
+    row.appendChild(turn);
+    above(rowRange('Tilt',slotCrop(d,k).tilt||0,-45,45,.5,v=>store().tilt=v,v=>Math.round(v)+'\u00b0'));
   });
   if(ks.some(k=>IMAGES.get(d[k])))b.appendChild(el('p','note','Or double-click a picture on the canvas. Drag to move it, pinch or scroll to zoom.'));
 }
