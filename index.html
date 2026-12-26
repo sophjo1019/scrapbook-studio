@@ -484,6 +484,8 @@ input[type=text]:focus,textarea:focus{border-color:#4a4760}
         <select id="expQ"><option value="0.92">High</option><option value="0.96">Max</option><option value="0.85">Medium</option></select></div>
       <div class="row" style="margin:0"><label style="flex:0 0 auto">Size</label>
         <select id="expScale"><option value="1">1080 px wide</option><option value="2">2160 px (retina)</option></select></div>
+      <div class="row" style="margin:0"><label style="flex:0 0 auto">Seam fix</label>
+        <select id="expFit"><option value="1">On, for Instagram (4:5)</option><option value="0">Off</option></select></div>
     </div>
     <div id="expGrid" style="margin-top:13px"></div>
   </div>
@@ -4510,10 +4512,26 @@ function renderSlide(i,scale){
   c.width=Math.round(ST.SW*scale);c.height=Math.round(ST.SH*scale);
   const x=c.getContext('2d');
   x.scale(scale,scale);
-  x.translate(-i*ST.SW,0);
-  x.fillStyle='#ffffff';x.fillRect(i*ST.SW,0,ST.SW,ST.SH);
-  drawBoard(x);
+  const paint=inset=>{
+    x.save();
+    x.translate(inset,0);x.scale((ST.SW-2*inset)/ST.SW,1);x.translate(-i*ST.SW,0);
+    drawBoard(x);
+    x.restore();
+  };
+  x.fillStyle='#ffffff';x.fillRect(0,0,ST.SW,ST.SH);
+  const trim=igTrim();
+  /* the two outer edges have no neighbour to borrow from, so lay a plain copy underneath */
+  if(!trim||i===0||i===ST.slides-1)paint(0);
+  if(trim)paint(trim);
   return c;
+}
+/* Instagram shaves a sliver off both sides of every 4:5 slide (measured at 3.1px
+   of 1080), which breaks art that crosses a seam. With the fix on, each slide
+   sits just inside that sliver and the margin carries the neighbouring art. */
+const IG_TRIM=3.1/1080;
+function igTrim(){
+  const f=$('#expFit');
+  return f&&f.value==='1'&&ST.SH/ST.SW===1.25?ST.SW*IG_TRIM:0;
 }
 function canvasBlob(c,fmt,q){
   return new Promise(res=>c.toBlob(b=>res(b),fmt==='png'?'image/png':'image/jpeg',fmt==='png'?undefined:q));
@@ -4797,6 +4815,7 @@ function init(){
   $('#zIn').onclick=()=>zoomBy(1.25);
   $('#zOut').onclick=()=>zoomBy(.8);
   $('#exportBtn').onclick=openExport;
+  $('#expFit').onchange=openExport;
   $('#saveBtn').onclick=saveProject;
   $('#saveState').onclick=saveProject;
   $('#saveFallX').onclick=()=>$('#saveFall').classList.remove('on');
@@ -4912,7 +4931,7 @@ restore().then(function(ok){
     const reset=()=>{files=null;b.textContent='Save to Photos';b.disabled=false;};
     reset();
     $('#exportBtn').addEventListener('click',reset);
-    ['#expFmt','#expQ','#expScale'].forEach(q=>$(q).addEventListener('change',reset));
+    ['#expFmt','#expQ','#expScale','#expFit'].forEach(q=>$(q).addEventListener('change',reset));
     b.onclick=async()=>{
       if(files){
         try{await navigator.share({files});}
