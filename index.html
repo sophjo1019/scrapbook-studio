@@ -798,7 +798,68 @@ function noiseTile(base,amount,size,dark){
 /* Every pattern takes (b,k): b = the paper colour, k = the ink/pattern colour.
    PAPERS[id].b / .k are that pattern's own defaults; ink:false means the
    pattern has no second colour, so the panel hides that swatch. */
+/* Crumpled paper: a map of light and shadow (-1..1) built from three sizes of
+   tilted facets. It wraps seamlessly, and it is independent of the paper colour,
+   so recolouring never has to rebuild it. */
+const CRUMPLE=new Map();
+function crumpleShade(size,scale){
+  const key=size+'|'+scale;
+  if(CRUMPLE.has(key))return CRUMPLE.get(key);
+  const out=new Float32Array(size*size),acc=new Float32Array(size*size),layer=new Float32Array(size*size),g=mulberry32(41);
+  [[4,.6],[9,.34],[21,.17]].forEach(([base,amp])=>{
+    const n=Math.max(3,Math.round(base*scale)),cell=size/n,pts=[],tris=[];
+    for(let i=0;i<n*n;i++)pts.push({x:i%n+(g()-.5)*.85,y:Math.floor(i/n)+(g()-.5)*.85,h:g()*2-1,s:0,c:0});
+    /* a jittered grid cut into triangles; vertices past an edge wrap to the far side */
+    const at=(i,j)=>{const v=pts[((j+n)%n)*n+(i+n)%n];return {v,x:(v.x+Math.floor(i/n)*n)*cell,y:(v.y+Math.floor(j/n)*n)*cell};};
+    for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+      const A=at(i,j),B=at(i+1,j),C=at(i+1,j+1),D=at(i,j+1);
+      (g()<.5?[[A,B,C],[A,C,D]]:[[A,B,D],[B,C,D]]).forEach(t=>{
+        const [P,Q,R]=t,det=(Q.x-P.x)*(R.y-P.y)-(R.x-P.x)*(Q.y-P.y);
+        const gx=((Q.v.h-P.v.h)*(R.y-P.y)-(R.v.h-P.v.h)*(Q.y-P.y))/det*cell;
+        const gy=((R.v.h-P.v.h)*(Q.x-P.x)-(Q.v.h-P.v.h)*(R.x-P.x))/det*cell;
+        const lit=clamp(-(gx*.55+gy*.83)*.6,-1,1);
+        t.forEach(k=>{k.v.s+=lit;k.v.c++;});
+        tris.push({t,det,lit});
+      });
+    }
+    /* mostly flat facets (crisp folds), partly blended (soft bends) */
+    for(const {t:[P,Q,R],det,lit} of tris){
+      const sp=P.v.s/P.v.c,sq=Q.v.s/Q.v.c,sr=R.v.s/R.v.c;
+      const x1=Math.ceil(Math.max(P.x,Q.x,R.x)),y1=Math.ceil(Math.max(P.y,Q.y,R.y));
+      for(let y=Math.floor(Math.min(P.y,Q.y,R.y));y<y1;y++)for(let x=Math.floor(Math.min(P.x,Q.x,R.x));x<x1;x++){
+        const b=((x-P.x)*(R.y-P.y)-(R.x-P.x)*(y-P.y))/det;
+        const c=((Q.x-P.x)*(y-P.y)-(x-P.x)*(Q.y-P.y))/det;
+        if(b<0||c<0||b+c>1)continue;
+        const i=((y+size)%size)*size+(x+size)%size;
+        layer[i]=lit*.6+(sp+(sq-sp)*b+(sr-sp)*c)*.4;
+      }
+    }
+    for(let i=0;i<out.length;i++)acc[i]+=amp*layer[i];
+  });
+  out.set(acc);
+  for(let i=0;i<out.length;i++)out[i]=clamp(out[i]+(g()-.5)*.07,-1,1);
+  CRUMPLE.set(key,out);return out;
+}
+/* only the latest colour of each size is kept: these canvases are big, and
+   dragging the colour picker asks for a new one on every step */
+const CRUMPLED=new Map();
+function crumpledPaper(b,size,scale){
+  const hit=CRUMPLED.get(size);
+  if(hit&&hit.col===b)return hit.c;
+  const sh=crumpleShade(size,scale);
+  const c=hit?hit.c:document.createElement('canvas');c.width=c.height=size;
+  const x=c.getContext('2d'),d=x.createImageData(size,size),p=d.data;
+  const [r,gr,bl]=hex2rgb(b);
+  /* dark paper needs more highlight and less shadow to show its folds */
+  const lum=(r*.3+gr*.59+bl*.11)/255,hi=.78-.36*lum,lo=.24+.18*lum;
+  for(let i=0,j=0;i<sh.length;i++,j+=4){
+    const v=sh[i],to=v>0?255:0,t=v>0?v*hi:-v*lo;
+    p[j]=r+(to-r)*t;p[j+1]=gr+(to-gr)*t;p[j+2]=bl+(to-bl)*t;p[j+3]=255;
+  }
+  x.putImageData(d,0,0);CRUMPLED.set(size,{col:b,c});return c;
+}
 const PAPERS={
+  crumpled:{n:'Crumpled',b:'#f1ece2',k:'#000000',ink:false,nocache:true,make(b){return crumpledPaper(b,1920,1);},thumb(b){return crumpledPaper(b,180,.45);}},
   kraft:{n:'Kraft',b:'#d7bf9c',k:'#8a6a3e',make(b,k){const c=noiseTile(b,22,160);const x=c.getContext('2d');x.globalAlpha=.1;const g=mulberry32(3);const lite=lighten(b,.45);for(let i=0;i<180;i++){x.fillStyle=g()>.5?k:lite;x.fillRect(g()*160,g()*160,1+g()*3,1+g()*1.5);}return c;}},
   cream:{n:'Plain',b:'#f7f0e4',k:'#d8cbb4',ink:false,make(b){return noiseTile(b,9,140);}},
   newsprint:{n:'Newsprint',b:'#eae5da',k:'#55504a',make(b,k){const c=noiseTile(b,12,160);const x=c.getContext('2d');x.globalAlpha=.12;x.fillStyle=k;const g=mulberry32(11);for(let i=0;i<22;i++){const y=g()*160;x.fillRect(4,y,40+g()*110,2);}return c;}},
@@ -819,8 +880,8 @@ function paperPattern(ctx,id,b,k){
   const P=PAPERS[id]||PAPERS.cream;
   const bb=b||P.b, kk=k||P.k;
   const key=id+'|'+bb+'|'+kk;
-  let t=PATC.get(key);
-  if(!t){t=P.make(bb,kk);PATC.set(key,t);}
+  let t=P.nocache?null:PATC.get(key);
+  if(!t){t=P.make(bb,kk);if(!P.nocache)PATC.set(key,t);}
   return ctx.createPattern(t,'repeat');
 }
 let GRAIN=null;
@@ -3403,8 +3464,8 @@ PANES.paper=pane=>{
       const x=cc.getContext('2d');
       /* preview each pattern in the colours currently chosen, so switching
          pattern keeps the palette you picked */
-      x.fillStyle=x.createPattern(P.make(ST.bg.paperCol||P.b,ST.bg.paperInk||P.k),'repeat');
-      x.fillRect(0,0,60,60);
+      if(P.thumb)x.drawImage(P.thumb(ST.bg.paperCol||P.b),0,0,60,60);
+      else{x.fillStyle=x.createPattern(P.make(ST.bg.paperCol||P.b,ST.bg.paperInk||P.k),'repeat');x.fillRect(0,0,60,60);}
       th.appendChild(cc);c.appendChild(th);
       c.appendChild(el('div','t',esc(P.n)));
       c.onclick=()=>{ST.bg.paper=id;commit();renderPane();};
