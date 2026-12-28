@@ -384,6 +384,7 @@ input[type=text]:focus,textarea:focus{border-color:#4a4760}
     <button class="tbtn" id="redoBtn" title="Redo (⇧⌘Z)">↻</button>
     <div class="tgroup"><label>Zoom</label><span class="val" id="zoomVal">30%</span><button class="stepper" id="zoomFit" title="Fit">⊡</button></div>
     <button class="tbtn" id="saveState" title="Save a project file (⌘S)"><span class="sdot" id="saveDot"></span><span id="saveTxt">Nothing to save yet</span></button>
+    <button class="tbtn" id="newBtn" title="Start a new collage">New</button>
     <button class="tbtn" id="openBtn">Open</button>
     <button class="tbtn" id="saveBtn">Save</button>
     <button class="tbtn primary" id="exportBtn">Export slides</button>
@@ -470,6 +471,20 @@ input[type=text]:focus,textarea:focus{border-color:#4a4760}
 </div></div>
 
 <!-- ===== export ===== -->
+<div class="modal" id="newModal"><div class="sheet" style="width:380px">
+  <div class="shead">
+    <div style="flex:1"><h2>Start a new collage?</h2><p>This clears the one you're working on.</p></div>
+    <button class="x" data-close>✕</button>
+  </div>
+  <div style="padding:14px 16px;overflow:auto">
+    <div class="hint">If you might want this collage again, save a copy first. Once everything is cleared it can't be undone.</div>
+    <button class="btn" id="newSave">Save a copy first</button>
+    <button class="btn" id="newKeep" style="margin-top:7px">New collage, keep my photos</button>
+    <button class="btn accent" id="newAll" style="margin-top:7px">Clear everything, photos too</button>
+    <button class="btn ghost" data-close style="margin-top:7px">Cancel</button>
+  </div>
+</div></div>
+
 <div class="modal" id="expModal"><div class="sheet" id="expSheet">
   <div class="shead">
     <div style="flex:1"><h2>Export slides</h2><p id="expSub">—</p></div>
@@ -4842,6 +4857,24 @@ async function openProject(file){
   }catch(e){toast('That file does not look like a Digi Scrap project.');}
 }
 
+/* Back to a blank board. The settings are copied from how the page first
+   loaded, so a new collage starts exactly like a first visit. */
+const BLANK=snap();
+async function newCollage(keepPhotos){
+  const o=JSON.parse(BLANK);o.seed=Math.floor(Math.random()*1e9);
+  if(!keepPhotos)IMAGES.clear();
+  Object.assign(ST,o);
+  SEL=[];CROP=null;HIST.u.length=0;HIST.r.length=0;lastSnap=snap();
+  SAVE.dirty=false;SAVE.autoDirty=false;SAVE.autoFail=false;SAVE.fileAt=0;SAVE.autoAt=0;
+  closeModals();$('#saveFall').classList.remove('on');
+  syncTop();renderPane();buildInspector();openingView();requestRender();paintSave();
+  toast(keepPhotos?'Fresh canvas. Your photos are still in the tray.':'All cleared. Ready for a new one.');
+  /* written straight away, not on the autosave delay, so closing the page now
+     cannot bring the old collage back */
+  clearTimeout(saveT);
+  if(await kvSet('project',projectBlob())){SAVE.autoAt=Date.now();paintSave();}
+}
+
 /* ============================================================
    22 · top bar + init
    ============================================================ */
@@ -4878,6 +4911,10 @@ function init(){
   $('#exportBtn').onclick=openExport;
   $('#expFit').onchange=openExport;
   $('#saveBtn').onclick=saveProject;
+  $('#newBtn').onclick=()=>$('#newModal').classList.add('on');
+  $('#newSave').onclick=saveProject;
+  $('#newKeep').onclick=()=>newCollage(true);
+  $('#newAll').onclick=()=>newCollage(false);
   $('#saveState').onclick=saveProject;
   $('#saveFallX').onclick=()=>$('#saveFall').classList.remove('on');
 
